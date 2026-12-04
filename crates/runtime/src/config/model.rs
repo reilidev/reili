@@ -178,6 +178,18 @@ pub struct VertexAiLlmConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DatadogAuthConfig {
+    ApiKeys {
+        api_key: SecretString,
+        app_key: SecretString,
+    },
+    WorkloadIdentityFederation {
+        org_uuid: String,
+        aws: BedrockAwsConfig,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubConfig {
     pub url: String,
     pub app_id: String,
@@ -245,8 +257,7 @@ pub struct AppConfig {
     pub worker_concurrency: u32,
     pub job_max_retry: u32,
     pub job_backoff_ms: u64,
-    pub datadog_api_key: SecretString,
-    pub datadog_app_key: SecretString,
+    pub datadog_auth: DatadogAuthConfig,
     pub datadog_site: String,
     pub llm: LlmConfig,
     /// Provider used by the auto-response judge; resolved only when at least
@@ -293,8 +304,8 @@ impl AppConfig {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppConfig, EsaConfig, GitHubConfig, JiraConfig, JudgeProviderConfig, LlmConfig,
-        LlmProviderConfig, OpenAiLlmConfig, SecretString, SlackChannelConfig,
+        AppConfig, DatadogAuthConfig, EsaConfig, GitHubConfig, JiraConfig, JudgeProviderConfig,
+        LlmConfig, LlmProviderConfig, OpenAiLlmConfig, SecretString, SlackChannelConfig,
         SlackChannelNamePattern, SlackConnectionMode, WebSearchProviderConfig,
     };
 
@@ -312,8 +323,10 @@ mod tests {
             worker_concurrency: 8,
             job_max_retry: 2,
             job_backoff_ms: 1_000,
-            datadog_api_key: SecretString::new("dd-api".to_string()),
-            datadog_app_key: SecretString::new("dd-app".to_string()),
+            datadog_auth: DatadogAuthConfig::ApiKeys {
+                api_key: SecretString::new("dd-api".to_string()),
+                app_key: SecretString::new("dd-app".to_string()),
+            },
             datadog_site: "datadoghq.com".to_string(),
             llm: LlmConfig {
                 provider: LlmProviderConfig::OpenAi(OpenAiLlmConfig {
@@ -399,8 +412,10 @@ mod tests {
             worker_concurrency: 8,
             job_max_retry: 2,
             job_backoff_ms: 1_000,
-            datadog_api_key: SecretString::new("dd-api".to_string()),
-            datadog_app_key: SecretString::new("dd-app".to_string()),
+            datadog_auth: DatadogAuthConfig::ApiKeys {
+                api_key: SecretString::new("dd-api".to_string()),
+                app_key: SecretString::new("dd-app".to_string()),
+            },
             datadog_site: "datadoghq.com".to_string(),
             llm: LlmConfig {
                 provider: LlmProviderConfig::OpenAi(OpenAiLlmConfig {

@@ -5,10 +5,11 @@ use reili_adapters::logger::TracingLogger;
 use reili_adapters::outbound::agents::{
     AnthropicBackendInput, BedrockAwsConfig as AdaptersBedrockAwsConfig, BedrockBackendInput,
     BedrockMantleAuth as AdaptersBedrockMantleAuth, BedrockMantleBackendInput,
-    BedrockMantleIamRole as AdaptersBedrockMantleIamRole, ConnectorSet, DatadogConnector,
-    DatadogMcpToolConfig, EsaConnector, GitHubConnector, JiraConnector, LlmBackend, LlmRunner,
-    LlmRunnerInput, OpenAiBackendInput, VertexAiBackendInput, VertexAiGeminiClient,
-    anthropic_backend, bedrock_backend, bedrock_mantle_backend, openai_backend, vertex_ai_backend,
+    BedrockMantleIamRole as AdaptersBedrockMantleIamRole, ConnectorSet, DatadogAuth,
+    DatadogConnector, DatadogMcpToolConfig, EsaConnector, GitHubConnector, JiraConnector,
+    LlmBackend, LlmRunner, LlmRunnerInput, OpenAiBackendInput, VertexAiBackendInput,
+    VertexAiGeminiClient, anthropic_backend, bedrock_backend, bedrock_mantle_backend,
+    openai_backend, vertex_ai_backend,
 };
 use reili_adapters::outbound::anthropic::{
     AnthropicWebSearchAdapter, AnthropicWebSearchAdapterConfig,
@@ -62,7 +63,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::config::{
-    AppConfig, BedrockAwsConfig, BedrockMantleAuthConfig, EsaConfig, JiraConfig,
+    AppConfig, BedrockAwsConfig, BedrockMantleAuthConfig, DatadogAuthConfig, EsaConfig, JiraConfig,
     JudgeProviderConfig, LlmProviderConfig, SecretString, SlackConnectionMode,
     WebSearchProviderConfig,
 };
@@ -148,9 +149,8 @@ pub async fn build_runtime_deps(config: &AppConfig) -> Result<RuntimeDeps, Runti
         });
     let connectors = build_connector_set(BuildConnectorSetInput {
         datadog: DatadogMcpToolConfig {
-            api_key: config.datadog_api_key.clone(),
-            app_key: config.datadog_app_key.clone(),
             site: config.datadog_site.clone(),
+            auth: to_adapters_datadog_auth(&config.datadog_auth),
         },
         github_mcp: GitHubMcpConfig {
             url: config.github.url.clone(),
@@ -521,6 +521,21 @@ async fn create_llm_backend(
     }
 }
 
+fn to_adapters_datadog_auth(auth: &DatadogAuthConfig) -> DatadogAuth {
+    match auth {
+        DatadogAuthConfig::ApiKeys { api_key, app_key } => DatadogAuth::ApiKeys {
+            api_key: api_key.clone(),
+            app_key: app_key.clone(),
+        },
+        DatadogAuthConfig::WorkloadIdentityFederation { org_uuid, aws } => {
+            DatadogAuth::WorkloadIdentityFederation {
+                org_uuid: org_uuid.clone(),
+                aws: to_adapters_bedrock_aws_config(aws),
+            }
+        }
+    }
+}
+
 fn to_adapters_bedrock_aws_config(aws: &BedrockAwsConfig) -> AdaptersBedrockAwsConfig {
     AdaptersBedrockAwsConfig {
         profile: aws.profile.clone(),
@@ -600,7 +615,7 @@ async fn resolve_slack_bot_user_id(
 
 #[cfg(test)]
 mod tests {
-    use reili_adapters::outbound::agents::DatadogMcpToolConfig;
+    use reili_adapters::outbound::agents::{DatadogAuth, DatadogMcpToolConfig};
     use reili_adapters::outbound::github::GitHubMcpConfig;
 
     use super::{BuildConnectorSetInput, build_connector_set, build_slack_signature_verifier};
@@ -612,9 +627,11 @@ mod tests {
     ) -> BuildConnectorSetInput {
         BuildConnectorSetInput {
             datadog: DatadogMcpToolConfig {
-                api_key: SecretString::from("api"),
-                app_key: SecretString::from("app"),
                 site: "datadoghq.com".to_string(),
+                auth: DatadogAuth::ApiKeys {
+                    api_key: SecretString::from("api"),
+                    app_key: SecretString::from("app"),
+                },
             },
             github_mcp: GitHubMcpConfig {
                 url: "https://api.githubcopilot.com/mcp/".to_string(),

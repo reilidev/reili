@@ -1,3 +1,4 @@
+mod delegated_token;
 pub(crate) mod mcp_client;
 
-pub use mcp_client::DatadogMcpToolConfig;
+pub use mcp_client::{DatadogAuth, DatadogMcpToolConfig};
