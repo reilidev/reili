@@ -158,6 +158,19 @@ These are the defaults of a connection; set `site`, `api_key_env`, and `app_key_
 `[connector.datadog.connection.<name>]` to change them. With several connections, `mcp_connection` in
 `[connector.datadog]` names the one the Datadog connector uses; only that connection's keys are read.
 
+Workload Identity Federation (AWS only) replaces both keys when
+`[connector.datadog.connection.<name>.workload_identity_federation]` is set. Reili signs an STS
+`GetCallerIdentity` request bound to `org_uuid`, exchanges it at
+`https://api.<DATADOG_SITE>/api/v2/delegated-token` for a short-lived token, and calls the MCP server
+with `Authorization: Bearer <token>`.
+
+Datadog setup ([docs](https://docs.datadoghq.com/account_management/workload_identity_federation/)):
+
+- Add the AWS account to the Datadog AWS integration
+- Map the assumed-role ARN (`arn:aws:sts::<account>:assumed-role/<role>/<session>`) to a dedicated
+  service account; its roles carry the permissions below
+- Not available on `ddog-gov.com` sites
+
 Required Datadog permissions:
 
 - `mcp_read`: required because Reili connects to the remote Datadog MCP Server in read-only mode
@@ -188,7 +201,8 @@ Required Datadog permissions:
 
 In practice, the API key authenticates the Datadog organization, while the application key
 determines which MCP-backed read operations Reili can perform. Create the application key from a
-dedicated Datadog service account and grant that account only the minimum read permissions above.
+dedicated Datadog service account and grant that account only the minimum read permissions above. With
+Workload Identity Federation, the mapped service account plays this role.
 
 Datadog capabilities currently used by the runtime:
 

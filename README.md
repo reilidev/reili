@@ -123,7 +123,8 @@ sequenceDiagram
   - In Slack App settings, open `Agents & AI Apps` and turn on `Agent or Assistant` so Bot Token based Slack search is available
   - Configure the required scopes, events, and Interactivity using
     [Slack Permissions and API Usage](./docs/capabilities-and-permissions.md#slack-permissions-and-api-usage).
-- Datadog API Key + APP Key for the Datadog MCP server
+- Datadog API Key + APP Key for the Datadog MCP server, or, when Reili runs on AWS, a Datadog
+  Workload Identity Federation identity mapping for its IAM role instead of the keys
 - OpenAI API Key, Anthropic API Key, AWS credentials with permission to use Amazon Bedrock (or a
   Bedrock API key / IAM role for Bedrock Mantle), or Google Cloud ADC with permission to call
   Vertex AI Gemini models
@@ -163,7 +164,8 @@ Non-secret settings live in `reili.toml`, including:
   and LLM-judged auto-responses, plus optional Slack actor authorization
 - selected AI backend and backend-specific non-secret settings, including optional separate
   backends for the lead agent, sub-agents, and the `search_web` tool
-- Datadog connections (`[connector.datadog.connection.<name>]`): site and API/application key env vars
+- Datadog connections (`[connector.datadog.connection.<name>]`): site and API/application key env vars,
+  or a `workload_identity_federation` table for keyless AWS-based authentication
 - GitHub MCP URL and search scope org, plus one or more named GitHub connections
   (`[connector.github.connection.<name>]`: App ID, installation ID, and private-key env var)
 - optional esa connections (`[connector.esa.connection.<name>]`): team name and access-token env var
@@ -194,8 +196,8 @@ Required secrets depend on your selected Slack mode and backend:
 - `SLACK_BOT_TOKEN`
 - `SLACK_APP_TOKEN` when `channel.slack.socket_mode = true`
 - `SLACK_SIGNING_SECRET` when `channel.slack.socket_mode = false`
-- `DATADOG_API_KEY`
-- `DATADOG_APP_KEY`
+- `DATADOG_API_KEY` and `DATADOG_APP_KEY`, unless the Datadog connection uses Workload Identity
+  Federation
 - `GITHUB_APP_PRIVATE_KEY`
 - `ESA_ACCESS_TOKEN` when a `[connector.esa.connection.<name>]` is configured
 - `JIRA_SERVICE_ACCOUNT_API_TOKEN` when a `[connector.jira.connection.<name>]` is configured
@@ -213,6 +215,39 @@ whole file into context.
 Datadog needs no connection table: without one, the defaults apply (`datadoghq.com`, `DATADOG_API_KEY`,
 `DATADOG_APP_KEY`). To change them, define `[connector.datadog.connection.<name>]`; with several
 connections, name the one the Datadog connector uses with `mcp_connection` in `[connector.datadog]`.
+On AWS, Datadog can use Workload Identity Federation instead of keys: add
+`[connector.datadog.connection.<name>.workload_identity_federation]` with `org_uuid` and leave
+`api_key_env`/`app_key_env` unset. AWS credentials come from the AWS SDK chain (optional
+`aws_profile`, `aws_region`, `aws_assume_role_arn`); Datadog setup is in
+[Datadog Permissions and API Usage](./docs/capabilities-and-permissions.md#datadog-permissions-and-api-usage).
+
+Example with EKS IRSA:
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reili
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::111111111111:role/reili
+---
+# Reili Pod spec
+serviceAccountName: reili
+containers:
+  - name: reili
+    env:
+      - name: AWS_ROLE_SESSION_NAME  # fixes the ARN Datadog sees
+        value: reili
+```
+
+```toml
+[connector.datadog.connection.default.workload_identity_federation]
+org_uuid = "00000000-0000-0000-0000-000000000000"
+```
+
+Map `arn:aws:sts::111111111111:assumed-role/reili/reili` to a read-only Datadog service account. Do
+not set `AWS_ACCESS_KEY_ID` in the Pod; it takes precedence over IRSA.
+
 GitHub connections are named tables, `[connector.github.connection.<name>]`, each holding one GitHub
 App installation, so other settings can pick one by name: `mcp_connection` in `[connector.github]`
 for the MCP connector and `connection` in `[work_state.github]` for Work State. Either may be

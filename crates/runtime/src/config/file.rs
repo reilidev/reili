@@ -132,14 +132,6 @@ fn default_datadog_site() -> String {
     "datadoghq.com".to_string()
 }
 
-fn default_datadog_api_key_env() -> String {
-    "DATADOG_API_KEY".to_string()
-}
-
-fn default_datadog_app_key_env() -> String {
-    "DATADOG_APP_KEY".to_string()
-}
-
 fn default_github_mcp_url() -> String {
     "https://api.githubcopilot.com/mcp/".to_string()
 }
@@ -352,26 +344,36 @@ pub(crate) struct DatadogConnectionFileConfig {
         deserialize_with = "require_non_empty_string"
     )]
     pub site: String,
-    #[serde(
-        default = "default_datadog_api_key_env",
-        deserialize_with = "require_non_empty_string"
-    )]
-    pub api_key_env: String,
-    #[serde(
-        default = "default_datadog_app_key_env",
-        deserialize_with = "require_non_empty_string"
-    )]
-    pub app_key_env: String,
+    #[serde(deserialize_with = "optional_non_empty_string")]
+    pub api_key_env: Option<String>,
+    #[serde(deserialize_with = "optional_non_empty_string")]
+    pub app_key_env: Option<String>,
+    /// Authenticates with the workload's AWS identity instead of the keys above.
+    pub workload_identity_federation: Option<DatadogWorkloadIdentityFederationFileConfig>,
 }
 
 impl Default for DatadogConnectionFileConfig {
     fn default() -> Self {
         Self {
             site: default_datadog_site(),
-            api_key_env: default_datadog_api_key_env(),
-            app_key_env: default_datadog_app_key_env(),
+            api_key_env: None,
+            app_key_env: None,
+            workload_identity_federation: None,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DatadogWorkloadIdentityFederationFileConfig {
+    #[serde(deserialize_with = "require_non_empty_string")]
+    pub org_uuid: String,
+    #[serde(default, deserialize_with = "optional_non_empty_string")]
+    pub aws_profile: Option<String>,
+    #[serde(default, deserialize_with = "optional_non_empty_string")]
+    pub aws_region: Option<String>,
+    #[serde(default, deserialize_with = "optional_non_empty_string")]
+    pub aws_assume_role_arn: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -1302,11 +1304,14 @@ api_key_env = "DATADOG_EU_API_KEY"
 
         assert_eq!(datadog.mcp_connection.as_deref(), Some("reader"));
         assert_eq!(datadog.connection["reader"].site, "datadoghq.com");
-        assert_eq!(datadog.connection["reader"].api_key_env, "DATADOG_API_KEY");
-        assert_eq!(datadog.connection["reader"].app_key_env, "DATADOG_APP_KEY");
+        assert_eq!(datadog.connection["reader"].api_key_env, None);
+        assert_eq!(datadog.connection["reader"].app_key_env, None);
         assert_eq!(datadog.connection["eu"].site, "datadoghq.eu");
-        assert_eq!(datadog.connection["eu"].api_key_env, "DATADOG_EU_API_KEY");
-        assert_eq!(datadog.connection["eu"].app_key_env, "DATADOG_APP_KEY");
+        assert_eq!(
+            datadog.connection["eu"].api_key_env.as_deref(),
+            Some("DATADOG_EU_API_KEY")
+        );
+        assert_eq!(datadog.connection["eu"].app_key_env, None);
     }
 
     #[test]

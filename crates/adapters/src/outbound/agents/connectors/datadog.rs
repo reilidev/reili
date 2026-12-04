@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rig::tool::DynamicTool;
+use tokio::sync::OnceCell;
 
 use crate::outbound::agents::connector::{
     ConnectorFactory, ConnectorPrepareError, ConnectorPromptFact, PreparedConnector,
@@ -11,6 +12,7 @@ use crate::outbound::agents::mcp::datadog::tools::{
     DatadogMcpToolset, connect_datadog_mcp_toolset,
 };
 use crate::outbound::datadog::DatadogMcpToolConfig;
+use crate::outbound::datadog::mcp_client::DatadogMcpAuth;
 
 const DEFAULT_DATADOG_SITE: &str = "datadoghq.com";
 
@@ -25,19 +27,29 @@ links for referenced evidence whenever available.";
 /// Connector for Datadog telemetry, exposed over the Datadog MCP server.
 pub struct DatadogConnector {
     config: DatadogMcpToolConfig,
+    auth: OnceCell<DatadogMcpAuth>,
 }
 
 impl DatadogConnector {
     #[must_use]
     pub fn new(config: DatadogMcpToolConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            auth: OnceCell::new(),
+        }
     }
 }
 
 #[async_trait]
 impl ConnectorFactory for DatadogConnector {
     async fn prepare(&self) -> Result<Arc<dyn PreparedConnector>, ConnectorPrepareError> {
-        let toolset = connect_datadog_mcp_toolset(&self.config)
+        let auth = self
+            .auth
+            .get_or_try_init(|| DatadogMcpAuth::new(&self.config))
+            .await
+            .map_err(ConnectorPrepareError::from_port_error)?
+            .clone();
+        let toolset = connect_datadog_mcp_toolset(&self.config.site, auth)
             .await
             .map_err(ConnectorPrepareError::from_port_error)?;
 

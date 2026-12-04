@@ -182,6 +182,17 @@ api_key_env = "DATADOG_API_KEY"
 # Optional: env var name for the Datadog application key. Defaults to `DATADOG_APP_KEY`.
 app_key_env = "DATADOG_APP_KEY"
 
+# Optional: authenticate with Datadog Workload Identity Federation instead of API/application keys
+# when Reili runs on AWS. Remove `api_key_env` and `app_key_env` above when enabling it.
+#[connector.datadog.connection.default.workload_identity_federation]
+# Required: Datadog organization UUID (`org_uuid` from https://app.datadoghq.com/api/v2/current_user).
+#org_uuid = "00000000-0000-0000-0000-000000000000"
+# Optional: AWS profile, STS region, and role to assume. Default to the standard AWS SDK chain and
+# its region (`us-east-1` when none is resolved).
+#aws_profile = "default"
+#aws_region = "us-east-1"
+#aws_assume_role_arn = "arn:aws:iam::111111111111:role/Reili"
+
 [connector.github]
 # Optional: GitHub MCP endpoint URL. Defaults to `https://api.githubcopilot.com/mcp/`.
 mcp_url = "https://api.githubcopilot.com/mcp/"

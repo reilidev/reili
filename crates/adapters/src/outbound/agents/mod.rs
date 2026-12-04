@@ -7,13 +7,14 @@ mod task_agent;
 mod tool_adapter;
 pub mod tools;
 
-pub use crate::outbound::datadog::DatadogMcpToolConfig;
+pub use crate::outbound::datadog::{DatadogAuth, DatadogMcpToolConfig};
 pub use connector::{ConnectorFactory, ConnectorSet};
 pub use connectors::{DatadogConnector, EsaConnector, GitHubConnector, JiraConnector};
 pub use rig_vertexai::Client as VertexAiGeminiClient;
 pub use runner::llm_runner::{LlmBackend, LlmRunner, LlmRunnerInput};
 pub use runner::providers::anthropic::{AnthropicBackendInput, anthropic_backend};
 pub(crate) use runner::providers::bedrock::create_bedrock_client;
+pub(crate) use runner::providers::bedrock::load_sdk_config as load_aws_sdk_config;
 pub use runner::providers::bedrock::{BedrockAwsConfig, BedrockBackendInput, bedrock_backend};
 pub use runner::providers::bedrock_mantle::{
     BedrockMantleAuth, BedrockMantleBackendInput, BedrockMantleIamRole, BedrockMantleModelFamily,
