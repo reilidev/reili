@@ -1,39 +1,85 @@
+use std::sync::Arc;
+
+use async_trait::async_trait;
 use reili_core::error::PortError;
 use reili_core::secret::SecretString;
 use reqwest::header::{HeaderMap as ReqwestHeaderMap, HeaderName, HeaderValue};
 use rmcp::model::Tool;
 use serde_json::json;
 
+use super::delegated_token::DatadogDelegatedTokenAuth;
+use crate::outbound::agents::BedrockAwsConfig;
 use crate::outbound::mcp_streamable_http::{
-    StaticMcpAuth, StreamableHttpMcpClient, build_client_implementation,
+    McpHttpClientAuth, StaticMcpAuth, StreamableHttpMcpClient, build_client_implementation,
 };
 
 const DATADOG_MCP_SOURCE_LABEL: &str = "Datadog";
 const DATADOG_MCP_TOOLSETS: &str = "core,security,dashboards,synthetics";
-const DATADOG_API_KEY_HEADER: &str = "DD_API_KEY";
-const DATADOG_APPLICATION_KEY_HEADER: &str = "DD_APPLICATION_KEY";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DatadogMcpToolConfig {
-    pub api_key: SecretString,
-    pub app_key: SecretString,
     pub site: String,
+    pub auth: DatadogAuth,
 }
 
-pub(crate) type DatadogMcpHttpClient = StreamableHttpMcpClient<StaticMcpAuth>;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DatadogAuth {
+    ApiKeys {
+        api_key: SecretString,
+        app_key: SecretString,
+    },
+    WorkloadIdentityFederation {
+        org_uuid: String,
+        aws: BedrockAwsConfig,
+    },
+}
+
+pub(crate) type DatadogMcpHttpClient = StreamableHttpMcpClient<DatadogMcpAuth>;
+
+#[derive(Clone)]
+pub(crate) enum DatadogMcpAuth {
+    ApiKeys(StaticMcpAuth),
+    DelegatedToken(Arc<DatadogDelegatedTokenAuth>),
+}
+
+impl DatadogMcpAuth {
+    pub(crate) async fn new(config: &DatadogMcpToolConfig) -> Result<Self, PortError> {
+        match &config.auth {
+            DatadogAuth::ApiKeys { api_key, app_key } => Ok(Self::ApiKeys(StaticMcpAuth(
+                build_datadog_mcp_http_client(api_key, app_key)?,
+            ))),
+            DatadogAuth::WorkloadIdentityFederation { org_uuid, aws } => {
+                let token_url = datadog_delegated_token_url(&config.site);
+                let auth = DatadogDelegatedTokenAuth::new(token_url, org_uuid.clone(), aws).await?;
+                Ok(Self::DelegatedToken(Arc::new(auth)))
+            }
+        }
+    }
+}
+
+#[async_trait]
+impl McpHttpClientAuth for DatadogMcpAuth {
+    async fn http_client(&self) -> Result<reqwest::Client, PortError> {
+        match self {
+            Self::ApiKeys(auth) => auth.http_client().await,
+            Self::DelegatedToken(auth) => auth.http_client().await,
+        }
+    }
+}
 
 pub(crate) async fn connect(
-    config: &DatadogMcpToolConfig,
+    site: &str,
+    auth: DatadogMcpAuth,
 ) -> Result<(DatadogMcpHttpClient, Vec<Tool>), PortError> {
     let client = StreamableHttpMcpClient::new(
         DATADOG_MCP_SOURCE_LABEL,
-        datadog_mcp_url(&config.site),
-        StaticMcpAuth(build_datadog_mcp_http_client(config)?),
+        datadog_mcp_url(site),
+        auth.clone(),
     );
     let tools = match client.list_tools().await {
         Ok(tools) => tools,
         Err(error) => {
-            let diagnostic = diagnose_datadog_mcp_initialize(config).await;
+            let diagnostic = diagnose_datadog_mcp_initialize(site, &auth).await;
             return Err(create_datadog_mcp_connect_error(error.message, diagnostic));
         }
     };
@@ -42,10 +88,11 @@ pub(crate) async fn connect(
 }
 
 fn build_datadog_mcp_http_client(
-    config: &DatadogMcpToolConfig,
+    api_key: &SecretString,
+    app_key: &SecretString,
 ) -> Result<reqwest::Client, PortError> {
     reqwest::Client::builder()
-        .default_headers(build_datadog_mcp_headers(config)?)
+        .default_headers(build_datadog_mcp_headers(api_key, app_key)?)
         .build()
         .map_err(|error| {
             PortError::new(format!(
@@ -55,15 +102,16 @@ fn build_datadog_mcp_http_client(
 }
 
 async fn diagnose_datadog_mcp_initialize(
-    config: &DatadogMcpToolConfig,
+    site: &str,
+    auth: &DatadogMcpAuth,
 ) -> Result<DatadogMcpInitializeDiagnostic, PortError> {
     let client_implementation = build_client_implementation();
-    let response = reqwest::Client::new()
-        .post(datadog_mcp_url(&config.site))
+    let response = auth
+        .http_client()
+        .await?
+        .post(datadog_mcp_url(site))
         .header("accept", "application/json, text/event-stream")
         .header("content-type", "application/json")
-        .header(DATADOG_API_KEY_HEADER, config.api_key.expose())
-        .header(DATADOG_APPLICATION_KEY_HEADER, config.app_key.expose())
         .json(&json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -121,16 +169,19 @@ fn create_datadog_mcp_connect_error(
     }
 }
 
-fn build_datadog_mcp_headers(config: &DatadogMcpToolConfig) -> Result<ReqwestHeaderMap, PortError> {
+fn build_datadog_mcp_headers(
+    api_key: &SecretString,
+    app_key: &SecretString,
+) -> Result<ReqwestHeaderMap, PortError> {
     let mut default_headers = ReqwestHeaderMap::new();
     default_headers.insert(
         HeaderName::from_static("dd_api_key"),
-        HeaderValue::from_str(config.api_key.expose())
+        HeaderValue::from_str(api_key.expose())
             .map_err(|error| PortError::new(format!("Invalid Datadog API key header: {error}")))?,
     );
     default_headers.insert(
         HeaderName::from_static("dd_application_key"),
-        HeaderValue::from_str(config.app_key.expose()).map_err(|error| {
+        HeaderValue::from_str(app_key.expose()).map_err(|error| {
             PortError::new(format!("Invalid Datadog application key header: {error}"))
         })?,
     );
@@ -151,6 +202,12 @@ fn datadog_mcp_url(site: &str) -> String {
     format!("https://mcp.{site_domain}/api/unstable/mcp-server/mcp?toolsets={DATADOG_MCP_TOOLSETS}")
 }
 
+fn datadog_delegated_token_url(site: &str) -> String {
+    let site_domain = datadog_site_domain(site);
+
+    format!("https://api.{site_domain}/api/v2/delegated-token")
+}
+
 fn datadog_site_domain(site: &str) -> &str {
     let site = site.trim();
     let site = site
@@ -167,7 +224,8 @@ mod tests {
     use reqwest::header::HeaderValue;
 
     use super::{
-        DatadogMcpToolConfig, build_datadog_mcp_headers, datadog_mcp_url, datadog_site_domain,
+        build_datadog_mcp_headers, datadog_delegated_token_url, datadog_mcp_url,
+        datadog_site_domain,
     };
 
     #[test]
@@ -200,11 +258,10 @@ mod tests {
 
     #[test]
     fn builds_datadog_mcp_headers_with_underscore_header_names() {
-        let headers = build_datadog_mcp_headers(&DatadogMcpToolConfig {
-            api_key: SecretString::from("api-key"),
-            app_key: SecretString::from("app-key"),
-            site: "datadoghq.com".to_string(),
-        })
+        let headers = build_datadog_mcp_headers(
+            &SecretString::from("api-key"),
+            &SecretString::from("app-key"),
+        )
         .expect("build headers");
 
         assert_eq!(
@@ -217,5 +274,17 @@ mod tests {
         );
         assert!(headers.get("dd-api-key").is_none());
         assert!(headers.get("dd-application-key").is_none());
+    }
+
+    #[test]
+    fn builds_delegated_token_url_on_the_site_api_host() {
+        assert_eq!(
+            datadog_delegated_token_url("datadoghq.com"),
+            "https://api.datadoghq.com/api/v2/delegated-token"
+        );
+        assert_eq!(
+            datadog_delegated_token_url("https://ap1.datadoghq.com/"),
+            "https://api.ap1.datadoghq.com/api/v2/delegated-token"
+        );
     }
 }

@@ -10,10 +10,10 @@ use super::file::{
 use super::github_connection::{GitHubConnectionReference, resolve_github_connection};
 use super::model::{
     AnthropicLlmConfig, AppConfig, BedrockAwsConfig, BedrockLlmConfig, BedrockMantleAuthConfig,
-    BedrockMantleLlmConfig, EsaConfig, GitHubConfig, JiraConfig, JudgeProviderConfig, LlmConfig,
-    LlmProviderConfig, OpenAiLlmConfig, OtlpTracingConfig, SlackAuthorizationActors,
-    SlackAuthorizationConfig, SlackCanvasMemoryConfig, SlackChannelConfig, SlackConnectionMode,
-    VertexAiLlmConfig, WebSearchProviderConfig,
+    BedrockMantleLlmConfig, DatadogAuthConfig, EsaConfig, GitHubConfig, JiraConfig,
+    JudgeProviderConfig, LlmConfig, LlmProviderConfig, OpenAiLlmConfig, OtlpTracingConfig,
+    SlackAuthorizationActors, SlackAuthorizationConfig, SlackCanvasMemoryConfig,
+    SlackChannelConfig, SlackConnectionMode, VertexAiLlmConfig, WebSearchProviderConfig,
 };
 use super::named_connector::{NamedSelection, select_named};
 use super::objective_loader::{resolve_objectives, resolve_work_state};
@@ -27,6 +27,8 @@ const DEFAULT_JOB_BACKOFF_MS: u64 = 1_000;
 const SUPPORTED_CONFIG_VERSION: u32 = 1;
 const DEFAULT_OPENAI_API_KEY_ENV: &str = "LLM_OPENAI_API_KEY";
 const DEFAULT_ANTHROPIC_API_KEY_ENV: &str = "LLM_ANTHROPIC_API_KEY";
+const DEFAULT_DATADOG_API_KEY_ENV: &str = "DATADOG_API_KEY";
+const DEFAULT_DATADOG_APP_KEY_ENV: &str = "DATADOG_APP_KEY";
 const DEFAULT_OPENAI_REASONING_EFFORT: &str = "medium";
 const DEFAULT_OTEL_SERVICE_NAME: &str = "reili";
 
@@ -145,8 +147,7 @@ fn resolve_app_config(
         worker_concurrency: DEFAULT_WORKER_CONCURRENCY,
         job_max_retry: DEFAULT_JOB_MAX_RETRY,
         job_backoff_ms: DEFAULT_JOB_BACKOFF_MS,
-        datadog_api_key: datadog.api_key,
-        datadog_app_key: datadog.app_key,
+        datadog_auth: datadog.auth,
         datadog_site: datadog.site,
         llm: LlmConfig {
             provider: llm_provider,
@@ -697,8 +698,7 @@ fn resolve_github_config(
 
 struct ResolvedDatadog {
     site: String,
-    api_key: SecretString,
-    app_key: SecretString,
+    auth: DatadogAuthConfig,
 }
 
 /// Datadog is always on: with no `[connector.datadog.connection.<name>]` and no `mcp_connection`, an
@@ -723,16 +723,51 @@ fn resolve_datadog_config(
     };
     Ok(ResolvedDatadog {
         site: connection.site.clone(),
-        api_key: read_required_secret(
-            env,
-            &connection.api_key_env,
-            &format!("connector.datadog.connection.{name}.api_key_env"),
-        )?,
-        app_key: read_required_secret(
-            env,
-            &connection.app_key_env,
-            &format!("connector.datadog.connection.{name}.app_key_env"),
-        )?,
+        auth: resolve_datadog_auth(name, connection, env)?,
+    })
+}
+
+fn resolve_datadog_auth(
+    name: &str,
+    connection: &DatadogConnectionFileConfig,
+    env: &dyn EnvironmentReader,
+) -> Result<DatadogAuthConfig, ConfigError> {
+    let prefix = format!("connector.datadog.connection.{name}");
+    let Some(federation) = connection.workload_identity_federation.as_ref() else {
+        return Ok(DatadogAuthConfig::ApiKeys {
+            api_key: read_required_secret(
+                env,
+                connection
+                    .api_key_env
+                    .as_deref()
+                    .unwrap_or(DEFAULT_DATADOG_API_KEY_ENV),
+                &format!("{prefix}.api_key_env"),
+            )?,
+            app_key: read_required_secret(
+                env,
+                connection
+                    .app_key_env
+                    .as_deref()
+                    .unwrap_or(DEFAULT_DATADOG_APP_KEY_ENV),
+                &format!("{prefix}.app_key_env"),
+            )?,
+        });
+    };
+
+    if connection.api_key_env.is_some() || connection.app_key_env.is_some() {
+        return Err(ConfigError::InvalidValue {
+            field: format!("{prefix}.workload_identity_federation"),
+            message: "cannot be combined with `api_key_env` or `app_key_env`".to_string(),
+        });
+    }
+
+    Ok(DatadogAuthConfig::WorkloadIdentityFederation {
+        org_uuid: federation.org_uuid.clone(),
+        aws: BedrockAwsConfig {
+            profile: federation.aws_profile.clone(),
+            region: federation.aws_region.clone(),
+            assume_role_arn: federation.aws_assume_role_arn.clone(),
+        },
     })
 }
 
@@ -840,8 +875,8 @@ mod tests {
     use crate::config::env::EnvironmentReader;
     use crate::config::file::parse_file_config;
     use crate::config::model::{
-        AppConfig, JudgeProviderConfig, LlmProviderConfig, SlackConnectionMode,
-        WebSearchProviderConfig, WorkStateConfig,
+        AppConfig, BedrockAwsConfig, DatadogAuthConfig, JudgeProviderConfig, LlmProviderConfig,
+        SlackConnectionMode, WebSearchProviderConfig, WorkStateConfig,
     };
 
     const TEST_PATH: &str = "/test/reili.toml";
@@ -1615,6 +1650,65 @@ auto_response_policy = "React to incidents."
         valid_openai_config().replace("[ai]\n", &format!("{tables}\n[ai]\n"))
     }
 
+    fn datadog_api_keys(config: &AppConfig) -> (&str, &str) {
+        match &config.datadog_auth {
+            DatadogAuthConfig::ApiKeys { api_key, app_key } => (api_key.expose(), app_key.expose()),
+            DatadogAuthConfig::WorkloadIdentityFederation { .. } => {
+                panic!("expected Datadog API key auth")
+            }
+        }
+    }
+
+    const DEFAULT_DATADOG_CONNECTION: &str = "[connector.datadog.connection.default]\nsite = \"datadoghq.com\"\napi_key_env = \"DATADOG_API_KEY\"\napp_key_env = \"DATADOG_APP_KEY\"\n\n";
+
+    #[test]
+    fn datadog_workload_identity_federation_needs_no_api_keys() {
+        let env =
+            FixedEnvironment::with_overrides(&[("DATADOG_API_KEY", ""), ("DATADOG_APP_KEY", "")]);
+        let toml = valid_openai_config().replace(
+            DEFAULT_DATADOG_CONNECTION,
+            "[connector.datadog.connection.default]\nsite = \"ap1.datadoghq.com\"\n\n[connector.datadog.connection.default.workload_identity_federation]\norg_uuid = \"12345678-1234-1234-1234-123456789012\"\naws_region = \"ap-northeast-1\"\naws_assume_role_arn = \"arn:aws:iam::111111111111:role/Reili\"\n\n",
+        );
+
+        let config = resolve_app_config(parse_runtime_config(&toml), &env).expect("resolve");
+
+        assert_eq!(config.datadog_site, "ap1.datadoghq.com");
+        assert_eq!(
+            config.datadog_auth,
+            DatadogAuthConfig::WorkloadIdentityFederation {
+                org_uuid: "12345678-1234-1234-1234-123456789012".to_string(),
+                aws: BedrockAwsConfig {
+                    profile: None,
+                    region: Some("ap-northeast-1".to_string()),
+                    assume_role_arn: Some("arn:aws:iam::111111111111:role/Reili".to_string()),
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn rejects_datadog_workload_identity_federation_combined_with_api_keys() {
+        let env = FixedEnvironment::with_overrides(&[]);
+        let toml = valid_openai_config().replace(
+            DEFAULT_DATADOG_CONNECTION,
+            &format!("{DEFAULT_DATADOG_CONNECTION}[connector.datadog.connection.default.workload_identity_federation]\norg_uuid = \"12345678-1234-1234-1234-123456789012\"\n\n"),
+        );
+
+        let error = resolve_app_config(parse_runtime_config(&toml), &env)
+            .expect_err("keys and federation together must fail");
+
+        match error {
+            ConfigError::InvalidValue { field, message } => {
+                assert_eq!(
+                    field,
+                    "connector.datadog.connection.default.workload_identity_federation"
+                );
+                assert!(message.contains("api_key_env"), "{message}");
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
     const TWO_DATADOG_CONNECTIONS: &str = r#"[connector.datadog]
 mcp_connection = "reader"
 
@@ -1645,8 +1739,7 @@ app_key_env = "DATADOG_OTHER_APP_KEY"
             .expect("the other connection's keys are never read without a selector");
 
         assert_eq!(config.datadog_site, "ap1.datadoghq.com");
-        assert_eq!(config.datadog_api_key.expose(), "reader-api");
-        assert_eq!(config.datadog_app_key.expose(), "reader-app");
+        assert_eq!(datadog_api_keys(&config), ("reader-api", "reader-app"));
     }
 
     #[test]
@@ -1703,8 +1796,7 @@ app_key_env = "DATADOG_OTHER_APP_KEY"
         let config = resolve_app_config(parse_runtime_config(&toml), &env).expect("resolve");
 
         assert_eq!(config.datadog_site, "datadoghq.com");
-        assert_eq!(config.datadog_api_key.expose(), "dd-api-key");
-        assert_eq!(config.datadog_app_key.expose(), "dd-app-key");
+        assert_eq!(datadog_api_keys(&config), ("dd-api-key", "dd-app-key"));
     }
 
     #[test]
@@ -2102,14 +2194,13 @@ private_key_env = "GITHUB_APP_PRIVATE_KEY"
         let config = resolve_app_config(file_config, &env).expect("resolve config");
 
         assert_eq!(config.slack_bot_token.expose(), "xoxb-test");
-        match config.slack_connection_mode {
+        match &config.slack_connection_mode {
             SlackConnectionMode::SocketMode { app_token } => {
                 assert_eq!(app_token.expose(), "xapp-test-token");
             }
             SlackConnectionMode::Http => panic!("expected socket mode"),
         }
-        assert_eq!(config.datadog_api_key.expose(), "dd-api-key");
-        assert_eq!(config.datadog_app_key.expose(), "dd-app-key");
+        assert_eq!(datadog_api_keys(&config), ("dd-api-key", "dd-app-key"));
         assert_eq!(config.datadog_site, "datadoghq.com");
         assert_eq!(config.github.url, "https://api.githubcopilot.com/mcp/");
         assert_eq!(

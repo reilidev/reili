@@ -2,8 +2,7 @@ use std::collections::HashSet;
 
 use crate::outbound::agents::connector::ToolCatalogEntry;
 use crate::outbound::agents::mcp::support;
-pub use crate::outbound::datadog::DatadogMcpToolConfig;
-use crate::outbound::datadog::mcp_client::{self, DatadogMcpHttpClient};
+use crate::outbound::datadog::mcp_client::{self, DatadogMcpAuth, DatadogMcpHttpClient};
 use reili_core::error::PortError;
 use rig::tool::{DynamicTool, ToolOutput};
 use rmcp::model::Tool;
@@ -122,10 +121,11 @@ fn build_sub_agent_catalog_entries(tools: &[Tool]) -> Vec<ToolCatalogEntry> {
         .collect()
 }
 
-pub async fn connect_datadog_mcp_toolset(
-    config: &DatadogMcpToolConfig,
+pub(crate) async fn connect_datadog_mcp_toolset(
+    site: &str,
+    auth: DatadogMcpAuth,
 ) -> Result<DatadogMcpToolset, PortError> {
-    let (client, tools) = mcp_client::connect(config).await?;
+    let (client, tools) = mcp_client::connect(site, auth).await?;
     Ok(DatadogMcpToolset { tools, client })
 }
 

@@ -15,8 +15,9 @@ pub use error::ConfigError;
 pub use loader::{ConfigLoadOptions, load_app_config};
 pub use model::{
     AppConfig, BedrockAwsConfig, BedrockLlmConfig, BedrockMantleAuthConfig, BedrockMantleLlmConfig,
-    EsaConfig, GitHubConfig, GitHubWorkStateBackendConfig, JiraConfig, JudgeProviderConfig,
-    LlmConfig, LlmProviderConfig, OpenAiLlmConfig, OtlpTracingConfig, SlackAuthorizationActors,
-    SlackAuthorizationConfig, SlackCanvasMemoryConfig, SlackChannelConfig, SlackConnectionMode,
-    VertexAiLlmConfig, WebSearchProviderConfig, WorkStateConfig,
+    DatadogAuthConfig, EsaConfig, GitHubConfig, GitHubWorkStateBackendConfig, JiraConfig,
+    JudgeProviderConfig, LlmConfig, LlmProviderConfig, OpenAiLlmConfig, OtlpTracingConfig,
+    SlackAuthorizationActors, SlackAuthorizationConfig, SlackCanvasMemoryConfig,
+    SlackChannelConfig, SlackConnectionMode, VertexAiLlmConfig, WebSearchProviderConfig,
+    WorkStateConfig,
 };
