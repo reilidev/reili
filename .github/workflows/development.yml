@@ -130,4 +130,4 @@ jobs:
           printf '%s\n' "${output}"
 
           test "${status}" -ne 0
-          printf '%s\n' "${output}" | grep -F "Missing required environment variable: SLACK_BOT_TOKEN"
+          printf '%s\n' "${output}" | grep -F 'Failed to read config file `/home/reili/reili.toml`'
