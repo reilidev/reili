@@ -171,6 +171,12 @@ api_key_env = "LLM_OPENAI_API_KEY"
 # Optional while at most one Datadog connection is defined below: name of the connection the Datadog
 # MCP connector uses. With no connection table, a connection with all the defaults below is used.
 #mcp_connection = "default"
+# Optional: Datadog MCP tools sub-agents may use, like `tools` of a Claude Code subagent. `*` matches
+# any characters. The list replaces the built-in read-only set; omit it to keep that set.
+#tools = ["search_datadog_*", "analyze_datadog_logs", "get_datadog_trace"]
+# Optional: tools to remove from `tools`, or from the built-in set when `tools` is omitted. Wins over
+# `tools`.
+#disallowed_tools = ["*_security_*"]
 
 # Datadog connections Reili authenticates with. The table name after `connection.` is arbitrary; other
 # settings (`mcp_connection` above) select a connection by that name.

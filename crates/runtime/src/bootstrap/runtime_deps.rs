@@ -151,6 +151,7 @@ pub async fn build_runtime_deps(config: &AppConfig) -> Result<RuntimeDeps, Runti
         datadog: DatadogMcpToolConfig {
             site: config.datadog_site.clone(),
             auth: to_adapters_datadog_auth(&config.datadog_auth),
+            tools: config.datadog_tools.clone(),
         },
         github_mcp: GitHubMcpConfig {
             url: config.github.url.clone(),
@@ -617,6 +618,7 @@ async fn resolve_slack_bot_user_id(
 mod tests {
     use reili_adapters::outbound::agents::{DatadogAuth, DatadogMcpToolConfig};
     use reili_adapters::outbound::github::GitHubMcpConfig;
+    use reili_core::tool_selection::ToolSelection;
 
     use super::{BuildConnectorSetInput, build_connector_set, build_slack_signature_verifier};
     use crate::config::{EsaConfig, JiraConfig, SecretString, SlackConnectionMode};
@@ -632,6 +634,7 @@ mod tests {
                     api_key: SecretString::from("api"),
                     app_key: SecretString::from("app"),
                 },
+                tools: ToolSelection::default(),
             },
             github_mcp: GitHubMcpConfig {
                 url: "https://api.githubcopilot.com/mcp/".to_string(),

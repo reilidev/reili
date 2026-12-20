@@ -3,6 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use reili_core::error::PortError;
 use reili_core::secret::SecretString;
+use reili_core::tool_selection::ToolSelection;
 use reqwest::header::{HeaderMap as ReqwestHeaderMap, HeaderName, HeaderValue};
 use rmcp::model::Tool;
 use serde_json::json;
@@ -20,6 +21,7 @@ const DATADOG_MCP_TOOLSETS: &str = "core,security,dashboards,synthetics";
 pub struct DatadogMcpToolConfig {
     pub site: String,
     pub auth: DatadogAuth,
+    pub tools: ToolSelection,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

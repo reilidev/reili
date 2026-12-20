@@ -231,7 +231,14 @@ Recommended Datadog access policy:
   actually returns for your credentials; if Datadog omits an allowlisted tool, Reili logs a warning
   and continues with the remaining available tools
 
-Datadog restrictions:
+Datadog tool selection (`[connector.datadog]`):
+
+- `tools` replaces the built-in allowlist; omit it to keep that list. `disallowed_tools` removes tools
+  from whichever list applies and always wins. Both take Datadog MCP tool names, with `*` as a wildcard
+- Tools Datadog annotates with `readOnlyHint: false` are never exposed. Tools without the annotation
+  need their full name in `tools`; check that they are read-only, since Reili cannot
+
+Datadog restrictions (for the built-in allowlist):
 
 - No Datadog write endpoints are called by this runtime
 - From the Datadog `security`, `dashboards`, and `synthetics` toolsets, Reili allowlists only

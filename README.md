@@ -257,7 +257,9 @@ Scope org and MCP URL are configured in `reili.toml` too.
 The Datadog integration talks to the Datadog-hosted MCP server and internally requests the
 `core,security,dashboards,synthetics` toolsets. Reili still exposes only an allowlisted read-only
 subset of those tools, including dashboard detail retrieval and Synthetic test reads when Datadog
-returns them for your plan and application key permissions.
+returns them for your plan and application key permissions. To change the subset, set `tools` and
+`disallowed_tools` in `[connector.datadog]`; see
+[Datadog tool selection](./docs/capabilities-and-permissions.md#datadog-permissions-and-api-usage).
 
 The optional esa integration is enabled only when a `[connector.esa.connection.<name>]` is defined in
 `reili.toml`; omit the connection tables to disable both. With several connections, name the one the esa

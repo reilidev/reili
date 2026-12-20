@@ -1,15 +1,15 @@
-use std::collections::HashSet;
-
 use crate::outbound::agents::connector::ToolCatalogEntry;
 use crate::outbound::agents::mcp::support;
 use crate::outbound::datadog::mcp_client::{self, DatadogMcpAuth, DatadogMcpHttpClient};
 use reili_core::error::PortError;
+use reili_core::tool_selection::{ToolNamePattern, ToolSelection};
 use rig::tool::{DynamicTool, ToolOutput};
 use rmcp::model::Tool;
-use tracing::warn;
+use tracing::{info, warn};
 
 const DATADOG_MCP_SOURCE_LABEL: &str = "Datadog";
 
+/// Read-only tools exposed when the configuration does not set `tools`.
 const DATADOG_SUB_AGENT_TOOLS: &[&str] = &[
     "search_datadog_entities",
     "search_datadog_logs",
@@ -101,16 +101,13 @@ pub struct DatadogMcpToolset {
 impl DatadogMcpToolset {
     #[must_use]
     pub fn sub_agent_tools(&self) -> Vec<DynamicTool> {
-        build_tool_adapters(
-            &self.tools,
-            DATADOG_SUB_AGENT_TOOLS,
-            "sub_agent",
-            self.client.clone(),
-        )
+        self.tools
+            .iter()
+            .map(|tool| build_datadog_mcp_tool(tool.clone(), self.client.clone()))
+            .collect()
     }
 
-    /// Catalog entries matching the tools [`Self::sub_agent_tools`] can supply: the allowlisted
-    /// tools available on the connected server.
+    /// Catalog entries matching the tools [`Self::sub_agent_tools`] can supply.
     #[must_use]
     pub fn sub_agent_catalog_entries(&self) -> Vec<ToolCatalogEntry> {
         build_sub_agent_catalog_entries(&self.tools)
@@ -118,52 +115,84 @@ impl DatadogMcpToolset {
 }
 
 fn build_sub_agent_catalog_entries(tools: &[Tool]) -> Vec<ToolCatalogEntry> {
-    let available_names: HashSet<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
+    tools
+        .iter()
+        .map(|tool| ToolCatalogEntry::new(&tool.name, catalog_summary(tool)))
+        .collect()
+}
+
+/// Tools outside the built-in set are summarized by the first line of the server's description.
+fn catalog_summary(tool: &Tool) -> &str {
     DATADOG_SUB_AGENT_TOOL_SUMMARIES
         .iter()
-        .filter(|(name, _)| available_names.contains(name))
-        .map(|(name, summary)| ToolCatalogEntry::new(name, summary))
-        .collect()
+        .find(|(name, _)| *name == tool.name)
+        .map(|(_, summary)| *summary)
+        .or_else(|| tool.description.as_deref()?.trim().lines().next())
+        .unwrap_or_default()
 }
 
 pub(crate) async fn connect_datadog_mcp_toolset(
     site: &str,
     auth: DatadogMcpAuth,
+    selection: &ToolSelection,
 ) -> Result<DatadogMcpToolset, PortError> {
     let (client, tools) = mcp_client::connect(site, auth).await?;
+    let tools = select_tools(&tools, selection);
+    info!(
+        enabled_tools = ?tools.iter().map(|tool| tool.name.as_ref()).collect::<Vec<_>>(),
+        "Datadog MCP tools enabled"
+    );
     Ok(DatadogMcpToolset { tools, client })
 }
 
-fn filter_tools(tools: &[Tool], names: &[&str], agent_scope: &str) -> Vec<Tool> {
-    let available_names: HashSet<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-    let mut missing_names = names
+fn select_tools(tools: &[Tool], selection: &ToolSelection) -> Vec<Tool> {
+    let allowed = selection.tools.clone().unwrap_or_else(|| {
+        DATADOG_SUB_AGENT_TOOLS
+            .iter()
+            .map(|name| ToolNamePattern::new((*name).to_string()))
+            .collect()
+    });
+    let unmatched = allowed
         .iter()
-        .copied()
-        .filter(|name| !available_names.contains(name))
+        .chain(&selection.disallowed_tools)
+        .filter(|pattern| !tools.iter().any(|tool| pattern.matches(&tool.name)))
+        .map(ToolNamePattern::as_str)
         .collect::<Vec<_>>();
-    missing_names.sort_unstable();
-
-    if !missing_names.is_empty() {
+    if !unmatched.is_empty() {
         warn!(
-            agent_scope,
-            missing_tools = ?missing_names,
-            "Datadog MCP server is missing allowlisted tools requested by agent"
+            ?unmatched,
+            "Datadog MCP server returned no tool matching some configured tool names"
         );
     }
 
-    support::filter_tools_by_name(tools, names)
+    tools
+        .iter()
+        .filter(|tool| {
+            let matches = |pattern: &ToolNamePattern| pattern.matches(&tool.name);
+            allowed.iter().any(matches) && !selection.disallowed_tools.iter().any(matches)
+        })
+        .filter(|tool| {
+            let read_only = is_accepted_as_read_only(tool, &allowed);
+            if !read_only {
+                warn!(tool_name = %tool.name, "Datadog tool is not exposed: not known to be read-only");
+            }
+            read_only
+        })
+        .cloned()
+        .collect()
 }
 
-fn build_tool_adapters(
-    tools: &[Tool],
-    names: &[&str],
-    agent_scope: &str,
-    client: DatadogMcpHttpClient,
-) -> Vec<DynamicTool> {
-    filter_tools(tools, names, agent_scope)
-        .into_iter()
-        .map(|tool| build_datadog_mcp_tool(tool, client.clone()))
-        .collect()
+/// Without a `readOnlyHint` from the server, only an entry spelling out the tool vouches for it, so
+/// a wildcard never picks up a write tool.
+fn is_accepted_as_read_only(tool: &Tool, allowed: &[ToolNamePattern]) -> bool {
+    let name = tool.name.as_ref();
+    let read_only_hint = tool
+        .annotations
+        .as_ref()
+        .and_then(|annotations| annotations.read_only_hint);
+
+    DATADOG_SUB_AGENT_TOOLS.contains(&name)
+        || read_only_hint.unwrap_or_else(|| allowed.iter().any(|pattern| pattern.as_str() == name))
 }
 
 fn build_datadog_mcp_tool(tool: Tool, client: DatadogMcpHttpClient) -> DynamicTool {
@@ -193,12 +222,31 @@ fn build_datadog_mcp_tool(tool: Tool, client: DatadogMcpHttpClient) -> DynamicTo
 
 #[cfg(test)]
 mod tests {
-    use rmcp::model::Tool;
+    use reili_core::tool_selection::{ToolNamePattern, ToolSelection};
+    use rmcp::model::{Tool, ToolAnnotations};
 
-    use super::{DATADOG_SUB_AGENT_TOOLS, filter_tools};
+    use super::{DATADOG_SUB_AGENT_TOOLS, select_tools};
 
     fn tool(name: &str) -> Tool {
         Tool::new(name.to_string(), "test tool", serde_json::Map::new())
+    }
+
+    fn annotated_tool(name: &str, read_only: bool) -> Tool {
+        tool(name).with_annotations(ToolAnnotations::new().read_only(read_only))
+    }
+
+    fn patterns(values: &[&str]) -> Vec<ToolNamePattern> {
+        values
+            .iter()
+            .map(|value| ToolNamePattern::new((*value).to_string()))
+            .collect()
+    }
+
+    fn selected_names(tools: &[Tool], selection: &ToolSelection) -> Vec<String> {
+        select_tools(tools, selection)
+            .into_iter()
+            .map(|tool| tool.name.to_string())
+            .collect()
     }
 
     #[test]
@@ -249,10 +297,12 @@ mod tests {
             tool("search_datadog_events"),
         ];
 
-        let filtered = filter_tools(
+        let filtered = select_tools(
             &tools,
-            &["search_datadog_logs", "search_datadog_events"],
-            "sub_agent",
+            &ToolSelection {
+                tools: Some(patterns(&["search_datadog_logs", "search_datadog_events"])),
+                disallowed_tools: Vec::new(),
+            },
         );
 
         assert_eq!(filtered.len(), 2);
@@ -280,7 +330,7 @@ mod tests {
             tool("analyze_datadog_security_findings"),
         ];
 
-        let filtered = filter_tools(&tools, DATADOG_SUB_AGENT_TOOLS, "sub_agent");
+        let filtered = select_tools(&tools, &ToolSelection::default());
         let names = filtered
             .iter()
             .map(|tool| tool.name.as_ref())
@@ -316,7 +366,7 @@ mod tests {
             tool("search_datadog_security_findings"),
         ];
 
-        let filtered = filter_tools(&tools, DATADOG_SUB_AGENT_TOOLS, "sub_agent");
+        let filtered = select_tools(&tools, &ToolSelection::default());
         let names = filtered
             .iter()
             .map(|tool| tool.name.as_ref())
@@ -329,6 +379,67 @@ mod tests {
                 "search_datadog_security_signals",
                 "search_datadog_security_findings",
             ]
+        );
+    }
+
+    #[test]
+    fn catalog_summarizes_other_tools_by_the_first_line_of_their_description() {
+        let trace = Tool::new(
+            "get_datadog_trace",
+            "Get a trace.\nMore detail.",
+            serde_json::Map::new(),
+        );
+
+        let entries = super::build_sub_agent_catalog_entries(&[trace]);
+
+        assert_eq!(entries[0].summary, "Get a trace.");
+    }
+
+    #[test]
+    fn disallowed_tools_win_over_the_default_and_configured_tools() {
+        let tools = vec![
+            tool("search_datadog_logs"),
+            tool("search_datadog_security_signals"),
+        ];
+
+        for allowed in [
+            None,
+            Some(patterns(&["search_datadog_security_signals", "*"])),
+        ] {
+            let selection = ToolSelection {
+                tools: allowed,
+                disallowed_tools: patterns(&["*_security_*"]),
+            };
+
+            assert_eq!(
+                selected_names(&tools, &selection),
+                vec!["search_datadog_logs"]
+            );
+        }
+    }
+
+    #[test]
+    fn exposes_other_tools_only_when_read_only_or_named_without_a_hint() {
+        let tools = vec![
+            annotated_tool("get_datadog_trace", true),
+            annotated_tool("edit_datadog_notebook", false),
+            tool("search_datadog_hosts"),
+        ];
+        let allow = |values: &[&str]| ToolSelection {
+            tools: Some(patterns(values)),
+            disallowed_tools: Vec::new(),
+        };
+
+        assert_eq!(
+            selected_names(&tools, &allow(&["*"])),
+            vec!["get_datadog_trace"]
+        );
+        assert_eq!(
+            selected_names(
+                &tools,
+                &allow(&["edit_datadog_notebook", "search_datadog_hosts"])
+            ),
+            vec!["search_datadog_hosts"]
         );
     }
 }

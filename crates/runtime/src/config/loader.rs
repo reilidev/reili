@@ -20,6 +20,7 @@ use super::objective_loader::{resolve_objectives, resolve_work_state};
 use crate::config::SecretString;
 use reili_adapters::outbound::agents::BedrockMantleModelFamily;
 use reili_core::messaging::slack::SlackChannelNamePattern;
+use reili_core::tool_selection::{ToolNamePattern, ToolSelection};
 
 const DEFAULT_WORKER_CONCURRENCY: u32 = 8;
 const DEFAULT_JOB_MAX_RETRY: u32 = 2;
@@ -149,6 +150,7 @@ fn resolve_app_config(
         job_backoff_ms: DEFAULT_JOB_BACKOFF_MS,
         datadog_auth: datadog.auth,
         datadog_site: datadog.site,
+        datadog_tools: datadog.tools,
         llm: LlmConfig {
             provider: llm_provider,
         },
@@ -699,6 +701,7 @@ fn resolve_github_config(
 struct ResolvedDatadog {
     site: String,
     auth: DatadogAuthConfig,
+    tools: ToolSelection,
 }
 
 /// Datadog is always on: with no `[connector.datadog.connection.<name>]` and no `mcp_connection`, an
@@ -724,7 +727,15 @@ fn resolve_datadog_config(
     Ok(ResolvedDatadog {
         site: connection.site.clone(),
         auth: resolve_datadog_auth(name, connection, env)?,
+        tools: ToolSelection {
+            tools: datadog.tools.as_deref().map(tool_name_patterns),
+            disallowed_tools: tool_name_patterns(&datadog.disallowed_tools),
+        },
     })
+}
+
+fn tool_name_patterns(values: &[String]) -> Vec<ToolNamePattern> {
+    values.iter().cloned().map(ToolNamePattern::new).collect()
 }
 
 fn resolve_datadog_auth(
@@ -863,6 +874,7 @@ fn optional_trimmed(value: Option<&str>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use reili_core::tool_selection::{ToolNamePattern, ToolSelection};
     use std::collections::HashMap;
     use std::io::{Error, ErrorKind};
     use std::path::{Path, PathBuf};
@@ -1797,6 +1809,38 @@ app_key_env = "DATADOG_OTHER_APP_KEY"
 
         assert_eq!(config.datadog_site, "datadoghq.com");
         assert_eq!(datadog_api_keys(&config), ("dd-api-key", "dd-app-key"));
+    }
+
+    #[test]
+    fn datadog_tools_keep_the_built_in_set_when_omitted() {
+        let env = FixedEnvironment::with_overrides(&[]);
+
+        let config = resolve_app_config(parse_runtime_config(&valid_openai_config()), &env)
+            .expect("resolve");
+
+        assert_eq!(config.datadog_tools, ToolSelection::default());
+    }
+
+    #[test]
+    fn resolves_datadog_tools_and_disallowed_tools() {
+        let env = FixedEnvironment::with_overrides(&[]);
+        let toml = with_connector_tables(
+            "[connector.datadog]\ntools = [\"search_datadog_*\", \"get_datadog_trace\"]\ndisallowed_tools = [\"*_security_*\"]\n",
+        );
+
+        let config = resolve_app_config(parse_runtime_config(&toml), &env).expect("resolve");
+
+        let pattern = |value: &str| ToolNamePattern::new(value.to_string());
+        assert_eq!(
+            config.datadog_tools,
+            ToolSelection {
+                tools: Some(vec![
+                    pattern("search_datadog_*"),
+                    pattern("get_datadog_trace")
+                ]),
+                disallowed_tools: vec![pattern("*_security_*")],
+            }
+        );
     }
 
     #[test]

@@ -49,7 +49,7 @@ impl ConnectorFactory for DatadogConnector {
             .await
             .map_err(ConnectorPrepareError::from_port_error)?
             .clone();
-        let toolset = connect_datadog_mcp_toolset(&self.config.site, auth)
+        let toolset = connect_datadog_mcp_toolset(&self.config.site, auth, &self.config.tools)
             .await
             .map_err(ConnectorPrepareError::from_port_error)?;
 
