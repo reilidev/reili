@@ -11,7 +11,7 @@ use tracing::warn;
 const DATADOG_MCP_SOURCE_LABEL: &str = "Datadog";
 
 const DATADOG_SUB_AGENT_TOOLS: &[&str] = &[
-    "search_datadog_services",
+    "search_datadog_entities",
     "search_datadog_logs",
     "analyze_datadog_logs",
     "search_datadog_metrics",
@@ -24,15 +24,16 @@ const DATADOG_SUB_AGENT_TOOLS: &[&str] = &[
     "get_synthetics_tests",
     "search_datadog_security_signals",
     "search_datadog_security_findings",
-    "analyze_security_findings",
+    "get_datadog_security_findings_schema",
+    "analyze_datadog_security_findings",
 ];
 /// One-line catalog summaries for the tools a spawned sub-agent can request, keyed by tool name.
 /// Kept short on purpose: the lead only needs enough signal to pick tools; the full schema is
 /// injected into the spawned sub-agent.
 const DATADOG_SUB_AGENT_TOOL_SUMMARIES: &[(&str, &str)] = &[
     (
-        "search_datadog_services",
-        "Find Datadog services by name or keyword.",
+        "search_datadog_entities",
+        "Find services in the Datadog Catalog with their owners and upstream/downstream dependencies.",
     ),
     (
         "search_datadog_logs",
@@ -83,8 +84,12 @@ const DATADOG_SUB_AGENT_TOOL_SUMMARIES: &[(&str, &str)] = &[
         "Search Datadog security findings.",
     ),
     (
-        "analyze_security_findings",
-        "Aggregate Datadog security findings to surface patterns and counts.",
+        "get_datadog_security_findings_schema",
+        "List queryable security finding fields; pair with analyze_datadog_security_findings.",
+    ),
+    (
+        "analyze_datadog_security_findings",
+        "Aggregate Datadog security findings with SQL to surface patterns and counts.",
     ),
 ];
 #[derive(Clone)]
@@ -221,7 +226,7 @@ mod tests {
     #[test]
     fn catalog_entries_include_lead_tools_moved_to_sub_agent_scope() {
         let tools = vec![
-            tool("search_datadog_services"),
+            tool("search_datadog_entities"),
             tool("search_datadog_monitors"),
         ];
 
@@ -232,7 +237,7 @@ mod tests {
 
         assert_eq!(
             names,
-            vec!["search_datadog_services", "search_datadog_monitors"]
+            vec!["search_datadog_entities", "search_datadog_monitors"]
         );
     }
 
@@ -258,7 +263,7 @@ mod tests {
     #[test]
     fn filters_sub_agent_tools_to_observability_and_security_union() {
         let tools = vec![
-            tool("search_datadog_services"),
+            tool("search_datadog_entities"),
             tool("search_datadog_logs"),
             tool("analyze_datadog_logs"),
             tool("search_datadog_metrics"),
@@ -271,7 +276,8 @@ mod tests {
             tool("get_synthetics_tests"),
             tool("search_datadog_security_signals"),
             tool("search_datadog_security_findings"),
-            tool("analyze_security_findings"),
+            tool("get_datadog_security_findings_schema"),
+            tool("analyze_datadog_security_findings"),
         ];
 
         let filtered = filter_tools(&tools, DATADOG_SUB_AGENT_TOOLS, "sub_agent");
@@ -283,7 +289,7 @@ mod tests {
         assert_eq!(
             names,
             vec![
-                "search_datadog_services",
+                "search_datadog_entities",
                 "search_datadog_logs",
                 "analyze_datadog_logs",
                 "search_datadog_metrics",
@@ -296,7 +302,8 @@ mod tests {
                 "get_synthetics_tests",
                 "search_datadog_security_signals",
                 "search_datadog_security_findings",
-                "analyze_security_findings",
+                "get_datadog_security_findings_schema",
+                "analyze_datadog_security_findings",
             ]
         );
     }
