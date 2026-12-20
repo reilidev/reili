@@ -144,13 +144,13 @@ impl GitHubAppTokenProvider {
 
 #[cfg(test)]
 pub(crate) fn test_app_private_key() -> SecretString {
+    use rsa::Generate;
     use rsa::pkcs8::{EncodePrivateKey, LineEnding};
 
     static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SecretString::from(
         KEY.get_or_init(|| {
-            rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048)
-                .expect("generate test RSA key")
+            rsa::PrivateKey::generate()
                 .to_pkcs8_pem(LineEnding::LF)
                 .expect("encode test RSA key")
                 .to_string()
