@@ -407,7 +407,7 @@ mod tests {
         let hook = lead_hook(logger_with_log_count(1), Arc::new(progress_event_port));
 
         let action = hook
-            .handle_tool_call("search_datadog_services", Some("task-1"), "internal-1")
+            .handle_tool_call("search_datadog_entities", Some("task-1"), "internal-1")
             .await;
 
         assert_eq!(action, ToolCallAction::Run);
@@ -417,7 +417,7 @@ mod tests {
                 owner_id: TASK_RUNNER_PROGRESS_OWNER_ID.to_string(),
                 event: TaskProgressEvent::ToolCallStarted {
                     task_id: "task-1".to_string(),
-                    title: "search_datadog_services".to_string(),
+                    title: "search_datadog_entities".to_string(),
                 },
             }]
         );

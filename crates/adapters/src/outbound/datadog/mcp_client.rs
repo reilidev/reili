@@ -175,12 +175,12 @@ fn build_datadog_mcp_headers(
 ) -> Result<ReqwestHeaderMap, PortError> {
     let mut default_headers = ReqwestHeaderMap::new();
     default_headers.insert(
-        HeaderName::from_static("dd_api_key"),
+        HeaderName::from_static("dd-api-key"),
         HeaderValue::from_str(api_key.expose())
             .map_err(|error| PortError::new(format!("Invalid Datadog API key header: {error}")))?,
     );
     default_headers.insert(
-        HeaderName::from_static("dd_application_key"),
+        HeaderName::from_static("dd-application-key"),
         HeaderValue::from_str(app_key.expose()).map_err(|error| {
             PortError::new(format!("Invalid Datadog application key header: {error}"))
         })?,
@@ -199,7 +199,7 @@ struct DatadogMcpInitializeDiagnostic {
 fn datadog_mcp_url(site: &str) -> String {
     let site_domain = datadog_site_domain(site);
 
-    format!("https://mcp.{site_domain}/api/unstable/mcp-server/mcp?toolsets={DATADOG_MCP_TOOLSETS}")
+    format!("https://mcp.{site_domain}/v1/mcp?toolsets={DATADOG_MCP_TOOLSETS}")
 }
 
 fn datadog_delegated_token_url(site: &str) -> String {
@@ -232,11 +232,11 @@ mod tests {
     fn builds_datadog_mcp_url_from_site() {
         assert_eq!(
             datadog_mcp_url("datadoghq.eu"),
-            "https://mcp.datadoghq.eu/api/unstable/mcp-server/mcp?toolsets=core,security,dashboards,synthetics"
+            "https://mcp.datadoghq.eu/v1/mcp?toolsets=core,security,dashboards,synthetics"
         );
         assert_eq!(
             datadog_mcp_url("ap1.datadoghq.com"),
-            "https://mcp.ap1.datadoghq.com/api/unstable/mcp-server/mcp?toolsets=core,security,dashboards,synthetics"
+            "https://mcp.ap1.datadoghq.com/v1/mcp?toolsets=core,security,dashboards,synthetics"
         );
     }
 
@@ -257,7 +257,7 @@ mod tests {
     }
 
     #[test]
-    fn builds_datadog_mcp_headers_with_underscore_header_names() {
+    fn builds_datadog_mcp_headers_with_documented_header_names() {
         let headers = build_datadog_mcp_headers(
             &SecretString::from("api-key"),
             &SecretString::from("app-key"),
@@ -265,15 +265,13 @@ mod tests {
         .expect("build headers");
 
         assert_eq!(
-            headers.get("dd_api_key"),
+            headers.get("dd-api-key"),
             Some(&HeaderValue::from_static("api-key"))
         );
         assert_eq!(
-            headers.get("dd_application_key"),
+            headers.get("dd-application-key"),
             Some(&HeaderValue::from_static("app-key"))
         );
-        assert!(headers.get("dd-api-key").is_none());
-        assert!(headers.get("dd-application-key").is_none());
     }
 
     #[test]

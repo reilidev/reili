@@ -19,13 +19,13 @@ The runtime can expose only the following tool families:
   shared cross-channel memories from the Slack Canvas, plus two lead-only tools that persist new
   durable Fact/Evidence/Scope notes to that Canvas — `save_memory` (current channel) and
   `save_shared_memory` (shared across all channels)
-- Datadog MCP reads: `search_datadog_services`, `search_datadog_logs`, `analyze_datadog_logs`,
+- Datadog MCP reads: `search_datadog_entities`, `search_datadog_logs`, `analyze_datadog_logs`,
   `search_datadog_metrics`, `get_datadog_metric`, `get_datadog_metric_context`,
   `search_datadog_events`, `search_datadog_monitors`, `search_datadog_dashboards`,
   `get_datadog_dashboard`, `get_synthetics_tests`
 - Datadog MCP security reads when exposed by Datadog for the configured credentials:
   `search_datadog_security_signals`, `search_datadog_security_findings`,
-  `analyze_security_findings`
+  `get_datadog_security_findings_schema`, `analyze_datadog_security_findings`
 - GitHub MCP reads: `search_code`, `search_repositories`, `search_issues`,
   `search_pull_requests`, `get_file_contents`, `pull_request_read`, `actions_get`,
   `actions_list`, `get_job_logs`, `get_dependabot_alert`, `list_dependabot_alerts`
@@ -149,9 +149,9 @@ Datadog-provided read-only MCP tools rather than a separate direct Datadog clien
 
 Required Datadog credentials:
 
-- `DATADOG_API_KEY`: sent as `DD_API_KEY`
-- `DATADOG_APP_KEY`: sent as `DD_APPLICATION_KEY`; this is the credential that carries the Datadog RBAC permissions
-  listed below
+- `DATADOG_API_KEY`: sent as the `dd-api-key` header
+- `DATADOG_APP_KEY`: sent as the `dd-application-key` header; this is the credential that carries the
+  Datadog RBAC permissions listed below
 - `DATADOG_SITE`: controls the Datadog hostname such as `datadoghq.com`
 
 These are the defaults of a connection; set `site`, `api_key_env`, and `app_key_env` in
@@ -188,16 +188,15 @@ Required Datadog permissions:
   ([Monitors API docs](https://docs.datadoghq.com/api/latest/monitors/))
 - `Dashboards Read` and `User Access Read`: needed when Reili uses
   `search_datadog_dashboards` or `get_datadog_dashboard`
-- `apm_service_catalog_read` or `apm_read`: may be needed when Reili uses `search_datadog_services`,
-  depending on how service inventory is backed in your Datadog organization
+- `apm_service_catalog_read`: needed when Reili uses `search_datadog_entities`
   ([Software Catalog permission docs](https://docs.datadoghq.com/internal_developer_portal/software_catalog/set_up/),
-  [APM API docs](https://docs.datadoghq.com/api/latest/apm/),
   [Datadog RBAC permissions](https://docs.datadoghq.com/account_management/rbac/permissions/))
 - `Synthetics Read`: needed when Reili uses `get_synthetics_tests`
 - `security_monitoring_signals_read`: needed when Reili uses `search_datadog_security_signals`
 - `security_monitoring_findings_read`: needed when Reili uses
-  `search_datadog_security_findings` or `analyze_security_findings`
-- `timeseries_query`: also needed when Reili uses `analyze_security_findings`
+  `search_datadog_security_findings`, `get_datadog_security_findings_schema`, or
+  `analyze_datadog_security_findings`
+- `timeseries_query`: also needed when Reili uses `analyze_datadog_security_findings`
 
 In practice, the API key authenticates the Datadog organization, while the application key
 determines which MCP-backed read operations Reili can perform. Create the application key from a
@@ -215,7 +214,7 @@ Datadog capabilities currently used by the runtime:
 
 Datadog MCP endpoint currently used by the runtime:
 
-- `https://mcp.<DATADOG_SITE>/api/unstable/mcp-server/mcp?toolsets=core,security,dashboards,synthetics`
+- `https://mcp.<DATADOG_SITE>/v1/mcp?toolsets=core,security,dashboards,synthetics`
 
 This `toolsets` value is fixed internally and is not a runtime config setting. Datadog still
 decides which tools it actually returns for this request, based on your plan, org configuration,
