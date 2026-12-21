@@ -23,6 +23,14 @@ default_backend = "primary"
 provider = "openai"
 model = "gpt-5.4"
 
+[connector.datadog]
+tools = [
+  "search_datadog_logs",
+  "search_datadog_metrics",
+  "get_datadog_metric",
+  "search_datadog_monitors",
+]
+
 [connector.github]
 search_scope_org = "example-org"
 

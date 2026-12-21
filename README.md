@@ -255,9 +255,10 @@ omitted while only one connection is defined.
 Scope org and MCP URL are configured in `reili.toml` too.
 
 The Datadog integration talks to the Datadog-hosted MCP server and internally requests the
-`core,security,dashboards,synthetics` toolsets. Reili still exposes only an allowlisted read-only
-subset of those tools, including dashboard detail retrieval and Synthetic test reads when Datadog
-returns them for your plan and application key permissions.
+`core,security,dashboards,synthetics` toolsets. Sub-agents can use only the tools listed in `tools` in
+`[connector.datadog]`, minus `disallowed_tools`; without `tools`, no Datadog tool is available.
+`config/default.toml` lists a read-only set to start from. See
+[Datadog tool selection](./docs/capabilities-and-permissions.md#datadog-permissions-and-api-usage).
 
 The optional esa integration is enabled only when a `[connector.esa.connection.<name>]` is defined in
 `reili.toml`; omit the connection tables to disable both. With several connections, name the one the esa
@@ -506,8 +507,8 @@ At a high level, the current runtime:
 - when objectives are configured, additionally writes issues, comments, and labels in exactly one
   configured repository, using a GitHub App token down-scoped to that repository with
   `issues: write` and `metadata: read`, and posts objective reports to each objective's report channel
-- exposes only read-only Datadog MCP tools, including dashboard detail retrieval and Synthetic
-  test reads when Datadog returns them
+- exposes only the Datadog MCP tools listed in `reili.toml`, and none that Datadog marks as not
+  read-only
 - exposes only read-only JIRA MCP tools; which projects are reachable is governed by the service
   account token's Atlassian permissions
 - does not register tools for Datadog mutations, GitHub writes, esa writes, JIRA writes,

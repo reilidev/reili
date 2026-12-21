@@ -329,6 +329,10 @@ pub(crate) struct DatadogConnectorFileConfig {
     /// only while at most one connection is defined.
     #[serde(deserialize_with = "optional_non_empty_string")]
     pub mcp_connection: Option<String>,
+    /// Datadog MCP tools sub-agents may use; none when omitted.
+    pub tools: Vec<String>,
+    /// Datadog MCP tools removed from `tools`.
+    pub disallowed_tools: Vec<String>,
     /// Datadog connections keyed by the name other settings use to select them.
     #[serde(deserialize_with = "deserialize_named_datadog_connections")]
     pub connection: BTreeMap<String, DatadogConnectionFileConfig>,
@@ -665,7 +669,7 @@ where
             example: "[connector.datadog.connection.default]",
             unnamed_keys: &["site", "api_key_env", "app_key_env"],
             renamed_keys: &[],
-            fields: &["mcp_connection", "connection"],
+            fields: &["mcp_connection", "tools", "disallowed_tools", "connection"],
         },
     )
 }

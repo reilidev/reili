@@ -3,6 +3,7 @@ use std::fmt;
 use reili_core::messaging::slack::SlackChannelNamePattern;
 use reili_core::objective::ObjectiveDefinition;
 use reili_core::secret::SecretString;
+use reili_core::tool_selection::ToolSelection;
 use reili_core::work::RepositoryName;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -259,6 +260,7 @@ pub struct AppConfig {
     pub job_backoff_ms: u64,
     pub datadog_auth: DatadogAuthConfig,
     pub datadog_site: String,
+    pub datadog_tools: ToolSelection,
     pub llm: LlmConfig,
     /// Provider used by the auto-response judge; resolved only when at least
     /// one channel enables `auto_response`.
@@ -306,7 +308,7 @@ mod tests {
     use super::{
         AppConfig, DatadogAuthConfig, EsaConfig, GitHubConfig, JiraConfig, JudgeProviderConfig,
         LlmConfig, LlmProviderConfig, OpenAiLlmConfig, SecretString, SlackChannelConfig,
-        SlackChannelNamePattern, SlackConnectionMode, WebSearchProviderConfig,
+        SlackChannelNamePattern, SlackConnectionMode, ToolSelection, WebSearchProviderConfig,
     };
 
     #[test]
@@ -328,6 +330,7 @@ mod tests {
                 app_key: SecretString::new("dd-app".to_string()),
             },
             datadog_site: "datadoghq.com".to_string(),
+            datadog_tools: ToolSelection::default(),
             llm: LlmConfig {
                 provider: LlmProviderConfig::OpenAi(OpenAiLlmConfig {
                     api_key: SecretString::new("openai-secret".to_string()),
@@ -417,6 +420,7 @@ mod tests {
                 app_key: SecretString::new("dd-app".to_string()),
             },
             datadog_site: "datadoghq.com".to_string(),
+            datadog_tools: ToolSelection::default(),
             llm: LlmConfig {
                 provider: LlmProviderConfig::OpenAi(OpenAiLlmConfig {
                     api_key: SecretString::new("openai-secret".to_string()),

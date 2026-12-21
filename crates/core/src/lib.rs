@@ -8,4 +8,6 @@ pub mod queue;
 pub mod secret;
 pub mod source_code;
 pub mod task;
+pub mod tool_selection;
+mod wildcard;
 pub mod work;
