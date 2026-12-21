@@ -329,9 +329,9 @@ pub(crate) struct DatadogConnectorFileConfig {
     /// only while at most one connection is defined.
     #[serde(deserialize_with = "optional_non_empty_string")]
     pub mcp_connection: Option<String>,
-    /// Datadog MCP tools sub-agents may use; omitted keeps the built-in read-only set.
-    pub tools: Option<Vec<String>>,
-    /// Datadog MCP tools removed from `tools` or from the built-in set.
+    /// Datadog MCP tools sub-agents may use; none when omitted.
+    pub tools: Vec<String>,
+    /// Datadog MCP tools removed from `tools`.
     pub disallowed_tools: Vec<String>,
     /// Datadog connections keyed by the name other settings use to select them.
     #[serde(deserialize_with = "deserialize_named_datadog_connections")]

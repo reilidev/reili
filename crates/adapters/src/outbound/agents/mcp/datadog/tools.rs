@@ -9,89 +9,6 @@ use tracing::{info, warn};
 
 const DATADOG_MCP_SOURCE_LABEL: &str = "Datadog";
 
-/// Read-only tools exposed when the configuration does not set `tools`.
-const DATADOG_SUB_AGENT_TOOLS: &[&str] = &[
-    "search_datadog_entities",
-    "search_datadog_logs",
-    "analyze_datadog_logs",
-    "search_datadog_metrics",
-    "get_datadog_metric",
-    "get_datadog_metric_context",
-    "search_datadog_events",
-    "search_datadog_monitors",
-    "search_datadog_dashboards",
-    "get_datadog_dashboard",
-    "get_synthetics_tests",
-    "search_datadog_security_signals",
-    "search_datadog_security_findings",
-    "get_datadog_security_findings_schema",
-    "analyze_datadog_security_findings",
-];
-/// One-line catalog summaries for the tools a spawned sub-agent can request, keyed by tool name.
-/// Kept short on purpose: the lead only needs enough signal to pick tools; the full schema is
-/// injected into the spawned sub-agent.
-const DATADOG_SUB_AGENT_TOOL_SUMMARIES: &[(&str, &str)] = &[
-    (
-        "search_datadog_entities",
-        "Find services in the Datadog Catalog with their owners and upstream/downstream dependencies.",
-    ),
-    (
-        "search_datadog_logs",
-        "Search Datadog logs with a query over a time range.",
-    ),
-    (
-        "analyze_datadog_logs",
-        "Aggregate Datadog logs to surface patterns, counts, and groupings.",
-    ),
-    (
-        "search_datadog_metrics",
-        "Find Datadog metric names matching a search term.",
-    ),
-    (
-        "get_datadog_metric",
-        "Query time-series values for a Datadog metric.",
-    ),
-    (
-        "get_datadog_metric_context",
-        "Get metadata, tags, and usage context for a Datadog metric.",
-    ),
-    (
-        "search_datadog_events",
-        "Search Datadog events (deploys, alerts, changes) over a time range.",
-    ),
-    (
-        "search_datadog_monitors",
-        "Find Datadog monitors by name, tag, or status.",
-    ),
-    (
-        "search_datadog_dashboards",
-        "Find Datadog dashboards by name or keyword.",
-    ),
-    (
-        "get_datadog_dashboard",
-        "Get a Datadog dashboard definition and its widgets.",
-    ),
-    (
-        "get_synthetics_tests",
-        "List Datadog Synthetic tests and their status.",
-    ),
-    (
-        "search_datadog_security_signals",
-        "Search Datadog security signals over a time range.",
-    ),
-    (
-        "search_datadog_security_findings",
-        "Search Datadog security findings.",
-    ),
-    (
-        "get_datadog_security_findings_schema",
-        "List queryable security finding fields; pair with analyze_datadog_security_findings.",
-    ),
-    (
-        "analyze_datadog_security_findings",
-        "Aggregate Datadog security findings with SQL to surface patterns and counts.",
-    ),
-];
 #[derive(Clone)]
 pub struct DatadogMcpToolset {
     tools: Vec<Tool>,
@@ -121,13 +38,12 @@ fn build_sub_agent_catalog_entries(tools: &[Tool]) -> Vec<ToolCatalogEntry> {
         .collect()
 }
 
-/// Tools outside the built-in set are summarized by the first line of the server's description.
+/// Only the first line of the server's description: the lead needs enough signal to pick tools, and
+/// the full schema is injected into the spawned sub-agent.
 fn catalog_summary(tool: &Tool) -> &str {
-    DATADOG_SUB_AGENT_TOOL_SUMMARIES
-        .iter()
-        .find(|(name, _)| *name == tool.name)
-        .map(|(_, summary)| *summary)
-        .or_else(|| tool.description.as_deref()?.trim().lines().next())
+    tool.description
+        .as_deref()
+        .and_then(|description| description.trim().lines().next())
         .unwrap_or_default()
 }
 
@@ -146,13 +62,8 @@ pub(crate) async fn connect_datadog_mcp_toolset(
 }
 
 fn select_tools(tools: &[Tool], selection: &ToolSelection) -> Vec<Tool> {
-    let allowed = selection.tools.clone().unwrap_or_else(|| {
-        DATADOG_SUB_AGENT_TOOLS
-            .iter()
-            .map(|name| ToolNamePattern::new((*name).to_string()))
-            .collect()
-    });
-    let unmatched = allowed
+    let unmatched = selection
+        .tools
         .iter()
         .chain(&selection.disallowed_tools)
         .filter(|pattern| !tools.iter().any(|tool| pattern.matches(&tool.name)))
@@ -169,10 +80,10 @@ fn select_tools(tools: &[Tool], selection: &ToolSelection) -> Vec<Tool> {
         .iter()
         .filter(|tool| {
             let matches = |pattern: &ToolNamePattern| pattern.matches(&tool.name);
-            allowed.iter().any(matches) && !selection.disallowed_tools.iter().any(matches)
+            selection.tools.iter().any(matches) && !selection.disallowed_tools.iter().any(matches)
         })
         .filter(|tool| {
-            let read_only = is_accepted_as_read_only(tool, &allowed);
+            let read_only = is_accepted_as_read_only(tool, &selection.tools);
             if !read_only {
                 warn!(tool_name = %tool.name, "Datadog tool is not exposed: not known to be read-only");
             }
@@ -185,14 +96,10 @@ fn select_tools(tools: &[Tool], selection: &ToolSelection) -> Vec<Tool> {
 /// Without a `readOnlyHint` from the server, only an entry spelling out the tool vouches for it, so
 /// a wildcard never picks up a write tool.
 fn is_accepted_as_read_only(tool: &Tool, allowed: &[ToolNamePattern]) -> bool {
-    let name = tool.name.as_ref();
-    let read_only_hint = tool
-        .annotations
+    tool.annotations
         .as_ref()
-        .and_then(|annotations| annotations.read_only_hint);
-
-    DATADOG_SUB_AGENT_TOOLS.contains(&name)
-        || read_only_hint.unwrap_or_else(|| allowed.iter().any(|pattern| pattern.as_str() == name))
+        .and_then(|annotations| annotations.read_only_hint)
+        .unwrap_or_else(|| allowed.iter().any(|pattern| pattern.as_str() == tool.name))
 }
 
 fn build_datadog_mcp_tool(tool: Tool, client: DatadogMcpHttpClient) -> DynamicTool {
@@ -225,7 +132,7 @@ mod tests {
     use reili_core::tool_selection::{ToolNamePattern, ToolSelection};
     use rmcp::model::{Tool, ToolAnnotations};
 
-    use super::{DATADOG_SUB_AGENT_TOOLS, select_tools};
+    use super::select_tools;
 
     fn tool(name: &str) -> Tool {
         Tool::new(name.to_string(), "test tool", serde_json::Map::new())
@@ -247,16 +154,6 @@ mod tests {
             .into_iter()
             .map(|tool| tool.name.to_string())
             .collect()
-    }
-
-    #[test]
-    fn catalog_summaries_cover_exactly_the_sub_agent_allowlist() {
-        let summary_names: Vec<&str> = super::DATADOG_SUB_AGENT_TOOL_SUMMARIES
-            .iter()
-            .map(|(name, _)| *name)
-            .collect();
-
-        assert_eq!(summary_names, DATADOG_SUB_AGENT_TOOLS);
     }
 
     #[test]
@@ -300,7 +197,7 @@ mod tests {
         let filtered = select_tools(
             &tools,
             &ToolSelection {
-                tools: Some(patterns(&["search_datadog_logs", "search_datadog_events"])),
+                tools: patterns(&["search_datadog_logs", "search_datadog_events"]),
                 disallowed_tools: Vec::new(),
             },
         );
@@ -311,79 +208,7 @@ mod tests {
     }
 
     #[test]
-    fn filters_sub_agent_tools_to_observability_and_security_union() {
-        let tools = vec![
-            tool("search_datadog_entities"),
-            tool("search_datadog_logs"),
-            tool("analyze_datadog_logs"),
-            tool("search_datadog_metrics"),
-            tool("get_datadog_metric"),
-            tool("get_datadog_metric_context"),
-            tool("search_datadog_events"),
-            tool("search_datadog_monitors"),
-            tool("search_datadog_dashboards"),
-            tool("get_datadog_dashboard"),
-            tool("get_synthetics_tests"),
-            tool("search_datadog_security_signals"),
-            tool("search_datadog_security_findings"),
-            tool("get_datadog_security_findings_schema"),
-            tool("analyze_datadog_security_findings"),
-        ];
-
-        let filtered = select_tools(&tools, &ToolSelection::default());
-        let names = filtered
-            .iter()
-            .map(|tool| tool.name.as_ref())
-            .collect::<Vec<_>>();
-
-        assert_eq!(
-            names,
-            vec![
-                "search_datadog_entities",
-                "search_datadog_logs",
-                "analyze_datadog_logs",
-                "search_datadog_metrics",
-                "get_datadog_metric",
-                "get_datadog_metric_context",
-                "search_datadog_events",
-                "search_datadog_monitors",
-                "search_datadog_dashboards",
-                "get_datadog_dashboard",
-                "get_synthetics_tests",
-                "search_datadog_security_signals",
-                "search_datadog_security_findings",
-                "get_datadog_security_findings_schema",
-                "analyze_datadog_security_findings",
-            ]
-        );
-    }
-
-    #[test]
-    fn filters_available_subset_without_requiring_full_security_workflow() {
-        let tools = vec![
-            tool("search_datadog_logs"),
-            tool("search_datadog_security_signals"),
-            tool("search_datadog_security_findings"),
-        ];
-
-        let filtered = select_tools(&tools, &ToolSelection::default());
-        let names = filtered
-            .iter()
-            .map(|tool| tool.name.as_ref())
-            .collect::<Vec<_>>();
-
-        assert_eq!(
-            names,
-            vec![
-                "search_datadog_logs",
-                "search_datadog_security_signals",
-                "search_datadog_security_findings",
-            ]
-        );
-    }
-
-    #[test]
-    fn catalog_summarizes_other_tools_by_the_first_line_of_their_description() {
+    fn catalog_summarizes_tools_by_the_first_line_of_their_description() {
         let trace = Tool::new(
             "get_datadog_trace",
             "Get a trace.\nMore detail.",
@@ -396,37 +221,38 @@ mod tests {
     }
 
     #[test]
-    fn disallowed_tools_win_over_the_default_and_configured_tools() {
-        let tools = vec![
-            tool("search_datadog_logs"),
-            tool("search_datadog_security_signals"),
-        ];
+    fn exposes_nothing_without_configured_tools() {
+        let tools = vec![annotated_tool("search_datadog_logs", true)];
 
-        for allowed in [
-            None,
-            Some(patterns(&["search_datadog_security_signals", "*"])),
-        ] {
-            let selection = ToolSelection {
-                tools: allowed,
-                disallowed_tools: patterns(&["*_security_*"]),
-            };
-
-            assert_eq!(
-                selected_names(&tools, &selection),
-                vec!["search_datadog_logs"]
-            );
-        }
+        assert!(select_tools(&tools, &ToolSelection::default()).is_empty());
     }
 
     #[test]
-    fn exposes_other_tools_only_when_read_only_or_named_without_a_hint() {
+    fn disallowed_tools_win_over_tools() {
+        let tools = vec![
+            annotated_tool("search_datadog_logs", true),
+            annotated_tool("search_datadog_security_signals", true),
+        ];
+        let selection = ToolSelection {
+            tools: patterns(&["search_datadog_security_signals", "*"]),
+            disallowed_tools: patterns(&["*_security_*"]),
+        };
+
+        assert_eq!(
+            selected_names(&tools, &selection),
+            vec!["search_datadog_logs"]
+        );
+    }
+
+    #[test]
+    fn exposes_tools_only_when_read_only_or_named_without_a_hint() {
         let tools = vec![
             annotated_tool("get_datadog_trace", true),
             annotated_tool("edit_datadog_notebook", false),
             tool("search_datadog_hosts"),
         ];
         let allow = |values: &[&str]| ToolSelection {
-            tools: Some(patterns(values)),
+            tools: patterns(values),
             disallowed_tools: Vec::new(),
         };
 

@@ -728,7 +728,7 @@ fn resolve_datadog_config(
         site: connection.site.clone(),
         auth: resolve_datadog_auth(name, connection, env)?,
         tools: ToolSelection {
-            tools: datadog.tools.as_deref().map(tool_name_patterns),
+            tools: tool_name_patterns(&datadog.tools),
             disallowed_tools: tool_name_patterns(&datadog.disallowed_tools),
         },
     })
@@ -1812,7 +1812,7 @@ app_key_env = "DATADOG_OTHER_APP_KEY"
     }
 
     #[test]
-    fn datadog_tools_keep_the_built_in_set_when_omitted() {
+    fn datadog_tools_are_empty_when_omitted() {
         let env = FixedEnvironment::with_overrides(&[]);
 
         let config = resolve_app_config(parse_runtime_config(&valid_openai_config()), &env)
@@ -1834,10 +1834,7 @@ app_key_env = "DATADOG_OTHER_APP_KEY"
         assert_eq!(
             config.datadog_tools,
             ToolSelection {
-                tools: Some(vec![
-                    pattern("search_datadog_*"),
-                    pattern("get_datadog_trace")
-                ]),
+                tools: vec![pattern("search_datadog_*"), pattern("get_datadog_trace")],
                 disallowed_tools: vec![pattern("*_security_*")],
             }
         );

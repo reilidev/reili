@@ -26,8 +26,7 @@ impl ToolNamePattern {
 /// Which tools of a source an agent may use. `disallowed_tools` wins over `tools`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolSelection {
-    /// `None` keeps the source's default tools.
-    pub tools: Option<Vec<ToolNamePattern>>,
+    pub tools: Vec<ToolNamePattern>,
     pub disallowed_tools: Vec<ToolNamePattern>,
 }
 
